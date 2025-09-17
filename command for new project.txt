@@ -1,0 +1,10 @@
+1- create env:
+	python -m venv cfm_env
+2- activate env
+	.\cfm_env\Scripts\activate
+3- install djangorest framework
+	pip install django djangorestframework
+4- create Django project core in the current folder, no need to create a new folder
+	django-admin startproject core .
+5- create an api app
+	python manage.py startapp api
