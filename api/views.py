@@ -1,6 +1,8 @@
 from django.contrib.auth import logout
 from django.contrib.auth.models import User
-from django.shortcuts import render
+from django.db.models import Prefetch, Q
+from django.shortcuts import render, get_object_or_404
+from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import generics, viewsets, views, filters
 from rest_framework.authentication import BasicAuthentication, SessionAuthentication
@@ -12,8 +14,11 @@ from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
-from api.filters import UserFilter
-from api.serializers import UserSerializer
+from api.filters import UserFilter, CarDriverFilter
+from api.models import Car, CarDriver, Fine
+from api.permissions import IsOwnerOrReadOnly
+from api.serializers import UserSerializer, CarSerializer, CarDriverSerializer, FineSerializer
+
 
 class TenPerMinuteThrottle(UserRateThrottle):
     scope = 'ten_per_minute'
@@ -83,3 +88,71 @@ class FileUploadView(views.APIView):
 def simple_html_view(request):
     data = '<html><body><h1>Hello, world</h1></body></html>'
     return Response(data)
+
+@throttle_classes([TenPerMinuteThrottle])
+class ReadOnlyCarViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = CarSerializer
+    lookup_field = "license_plate"
+
+    def get_queryset(self):
+        return Car.objects.with_last_driver().defer("price", "mileage")
+
+class ReadOnlyCarDriverViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = (
+        CarDriver.objects
+        .select_related('car', 'driver')
+        .only('id', 'car', 'driver', 'assigned_at', 'unassigned_at')
+        .prefetch_related(
+            Prefetch('car__assignments'),
+        )
+    )
+    serializer_class = CarDriverSerializer
+    lookup_field = 'lookup_value' #we can use firstname or last name or license plate
+
+    def get_object(self):
+        lookup_value = self.kwargs[self.lookup_field]
+        queryset = self.filter_queryset(self.get_queryset())
+
+        obj = get_object_or_404(
+            queryset,
+            Q(driver__first_name__icontains=lookup_value) |
+            Q(driver__last_name__icontains=lookup_value) |
+            Q(car__license_plate__iexact=lookup_value)
+        )
+        return obj
+
+class FineViewSet(viewsets.ModelViewSet):
+    queryset = Fine.objects.all()
+    serializer_class = FineSerializer
+    permission_classes = [IsAuthenticated, IsOwnerOrReadOnly]
+
+    def perform_create(self, serializer):
+        serializer.save(
+            created_by=self.request.user,
+            modified_by=self.request.user
+        )
+
+    def perform_update(self, serializer):
+        serializer.save(
+            modified_by=self.request.user
+        )
+
+class CarDriverViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = CarDriver.objects.select_related("car", "driver").all()
+    serializer_class = CarDriverSerializer
+
+    filterset_class = CarDriverFilter
+    search_fields = ["car__license_plate", "driver__first_name", "driver__last_name"]
+    ordering_fields = ["assigned_at", "unassigned_at", "car__license_plate"]
+    ordering = ["-assigned_at"]
+
+    @action(detail=False, methods=["get"], url_path="active")
+    def active_assignments(self, request):
+        active_qs = self.queryset.filter(unassigned_at__isnull=True)
+        page = self.paginate_queryset(active_qs)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        serializer = self.get_serializer(active_qs, many=True)
+        return Response(serializer.data)
+

@@ -1,7 +1,7 @@
 from autoslug.fields import AutoSlugField
 from django.contrib.auth.models import User
 from django.db import models
-from django.db.models import DateTimeField
+from django.db.models import DateTimeField, ForeignKey, CASCADE
 from django.utils import timezone
 
 from api.managers import FineManager, CarManager
@@ -11,6 +11,22 @@ from api.managers import FineManager, CarManager
 class BaseModel(models.Model):
     time_created = DateTimeField(auto_now_add=True, blank=True, null=True)
     time_modified = DateTimeField(auto_now=True, blank=True, null=True, db_index=True)
+    created_by = ForeignKey(
+        User,
+        on_delete=CASCADE,
+        null=True,
+        editable=False,
+        related_name="%(class)s_created",
+        db_index=False,
+    )
+    modified_by = ForeignKey(
+        User,
+        on_delete=CASCADE,
+        null=True,
+        editable=False,
+        related_name="%(class)s_modified",
+        db_index=False,
+    )
 
     class Meta:
         abstract = True
